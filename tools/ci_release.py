@@ -178,7 +178,7 @@ def select_source(repository: str, commit: str) -> dict:
             or gates[0]["status"] != "completed"
         ):
             continue
-        name = f"verified-distributions-{commit}-{run['run_attempt']}"
+        name = f"distributions-{commit}-{run['run_attempt']}"
         artifacts = [
             a
             for a in pages(
@@ -193,7 +193,7 @@ def select_source(repository: str, commit: str) -> dict:
                 "artifact_id": str(artifacts[0]["id"]),
             }
     raise ValueError(
-        "no successful main push CI with an unexpired verified artifact for this commit; rerun the complete main CI for this commit and wait for success"
+        "no successful main push CI with an unexpired distributions artifact for this commit; rerun the complete main CI for this commit and wait for success"
     )
 
 

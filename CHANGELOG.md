@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Simplify CI and release artifact flow: create the provenance manifest inside
+  the wheel build job, remove the separate verification job, and publish
+  directly from the selected main CI distributions in one release job
+- Remove the manual release rehearsal workflow dispatch
+
 ## [0.2.6] - 2026-12-30
 
 ### Changed
