@@ -61,6 +61,7 @@ pub fn run_slices(slices: &[TimestampSlice<'_>], config: Config) -> PolarsResult
     let mut state = PortfolioState::new(config.asset_num);
     let mut snapshots = Vec::with_capacity(slices.len());
     let mut current_date = None;
+    let mut executed = vec![0.0; config.asset_num];
 
     for (time_index, slice) in slices.iter().enumerate() {
         validate_slice(slice, config.asset_num)?;
@@ -72,29 +73,16 @@ pub fn run_slices(slices: &[TimestampSlice<'_>], config: Config) -> PolarsResult
 
         let mut traded_abs = 0.0;
         if slice.is_rebalance {
-            let sell_diff = state.target_differences(slice.weight, time_index)?;
-            let mut executed = vec![0.0; config.asset_num];
-            for asset_index in 0..config.asset_num {
-                let amount = sell_diff[asset_index];
-                if amount < 0.0 && slice.sellable[asset_index] {
-                    executed[asset_index] = amount.max(-state.sellable(asset_index));
-                }
-            }
+            state.sell_executed_into(slice.weight, slice.sellable, &mut executed, time_index)?;
             traded_abs += state.apply_sells(&executed, config.st_fee, time_index)?;
 
-            let buy_diff = state.target_differences(slice.weight, time_index)?;
-            let available_cash = state.cash();
-            let mut cumulative = 0.0;
-            executed.fill(0.0);
-            for asset_index in 0..config.asset_num {
-                let amount = buy_diff[asset_index];
-                let eligible = amount > 0.0 && slice.buyable[asset_index];
-                let candidate = if eligible { amount } else { 0.0 };
-                cumulative += candidate * (1.0 + config.lg_fee);
-                if eligible && cumulative < available_cash {
-                    executed[asset_index] = amount;
-                }
-            }
+            state.buy_executed_into(
+                slice.weight,
+                slice.buyable,
+                config.lg_fee,
+                &mut executed,
+                time_index,
+            )?;
             traded_abs += state.apply_buys(&executed, config.lg_fee, config.t1, time_index)?;
         }
 

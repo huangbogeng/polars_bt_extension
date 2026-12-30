@@ -52,7 +52,7 @@ fn boolean_values(series: &Series, name: &str) -> PolarsResult<Vec<bool>> {
         values.null_count() == 0,
         ComputeError: "tempo Boolean input {name} cannot contain nulls"
     );
-    Ok(values.iter().map(Option::unwrap).collect())
+    Ok(values.no_null_iter().collect())
 }
 
 fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
@@ -77,7 +77,6 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
 
     let datetime_series = inputs[0].rechunk();
     let trade_date_series = inputs[1].rechunk();
-    let asset_series = inputs[2].rechunk();
     let weight_series = inputs[3].rechunk();
     let period_ret_series = inputs[4].rechunk();
 
@@ -95,12 +94,11 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
     );
     let trade_dates = trade_date_values.physical().cont_slice()?;
 
-    let asset_values = asset_series.str()?;
+    let asset_values = inputs[2].str()?;
     polars_ensure!(
         asset_values.null_count() == 0,
         ComputeError: "tempo asset cannot contain nulls"
     );
-    let assets = asset_values.iter().map(Option::unwrap).collect::<Vec<_>>();
 
     let weight = numeric_values(&weight_series, "weight")?;
     let period_ret = numeric_values(&period_ret_series, "period_ret")?;
@@ -110,7 +108,7 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
 
     let layout = validate_layout(ValidationInputs {
         datetimes,
-        assets: &assets,
+        assets: asset_values.no_null_iter(),
         weight,
         period_ret,
         is_rebalance: &is_rebalance,
