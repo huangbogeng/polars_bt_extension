@@ -1,6 +1,6 @@
 use polars::prelude::*;
 
-use super::portfolio::PortfolioState;
+use super::portfolio::{ExecutionInputs, PortfolioState};
 
 pub struct DailySlice<'a> {
     pub weight: &'a [f64],
@@ -71,6 +71,7 @@ pub fn run_slices(days: &[DailySlice<'_>], config: Config) -> PolarsResult<RunOu
     let mut state = PortfolioState::new(config.asset_num);
     let mut snapshots = Vec::with_capacity(days.len());
     let mut halt = None;
+    let mut executed = vec![0.0; config.asset_num];
 
     for (day_index, day) in days.iter().enumerate() {
         validate_day(day, config.asset_num)?;
@@ -78,42 +79,17 @@ pub fn run_slices(days: &[DailySlice<'_>], config: Config) -> PolarsResult<RunOu
         state.begin_day();
 
         if day.is_rebalance.iter().any(|value| *value) {
-            let sell_diff = state.target_difference(day.weight, day_index, "sell_target")?;
-            let mut executed = vec![0.0; config.asset_num];
-            for index in 0..config.asset_num {
-                let amount = sell_diff[index];
-                if amount < 0.0
-                    && day.sellable[index]
-                    && day.prev_close[index] > 0.0
-                    && day.vwap[index] > 0.0
-                {
-                    executed[index] = amount;
-                }
-            }
+            let inputs = ExecutionInputs {
+                weights: day.weight,
+                buyable: day.buyable,
+                sellable: day.sellable,
+                prev_close: day.prev_close,
+                vwap: day.vwap,
+            };
+            state.sell_executed_into(&inputs, &mut executed, day_index)?;
             state.apply_deals(&executed, config.st_fee, day_index, "sell_execution")?;
 
-            let buy_diff = state.target_difference(day.weight, day_index, "buy_target")?;
-            let mut remaining_cash = state.cash();
-            executed.fill(0.0);
-            for index in 0..config.asset_num {
-                let amount = buy_diff[index];
-                let eligible = amount > 0.0
-                    && day.buyable[index]
-                    && day.prev_close[index] > 0.0
-                    && day.vwap[index] > 0.0;
-                if !eligible {
-                    continue;
-                }
-                let required_cash = amount * (1.0 + config.lg_fee);
-                // Match lofi's relative tolerance for roundoff at the cash boundary.
-                if required_cash <= remaining_cash
-                    || (required_cash.is_finite()
-                        && required_cash - remaining_cash <= 1e-12 * required_cash)
-                {
-                    executed[index] = amount;
-                    remaining_cash -= required_cash;
-                }
-            }
+            state.buy_executed_into(&inputs, config.lg_fee, &mut executed, day_index)?;
             state.apply_deals(&executed, config.lg_fee, day_index, "buy_execution")?;
         }
 

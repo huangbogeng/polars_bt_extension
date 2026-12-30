@@ -39,7 +39,7 @@ fn boolean_values(series: &Series) -> PolarsResult<Vec<bool>> {
         values.null_count() == 0,
         ComputeError: "mosaic Boolean inputs cannot contain nulls"
     );
-    Ok(values.iter().map(Option::unwrap).collect())
+    Ok(values.no_null_iter().collect())
 }
 
 fn numeric_values<'a>(series: &'a Series, name: &str) -> PolarsResult<&'a [f64]> {
