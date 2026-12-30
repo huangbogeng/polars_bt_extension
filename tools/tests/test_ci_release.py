@@ -132,7 +132,7 @@ def api(monkeypatch):
     gate = {"name": "CI gate", "status": "completed", "conclusion": "success"}
     artifact = {
         "id": 456,
-        "name": f"verified-distributions-{COMMIT}-2",
+        "name": f"distributions-{COMMIT}-2",
         "expired": False,
     }
     data = {"run": run, "jobs": [gate], "artifacts": [artifact]}
@@ -161,7 +161,7 @@ def api(monkeypatch):
 def test_selects_successful_main_run_and_current_attempt(api):
     assert release.select_source(REPOSITORY, COMMIT) == {
         **SOURCE,
-        "artifact_name": f"verified-distributions-{COMMIT}-2",
+        "artifact_name": f"distributions-{COMMIT}-2",
         "artifact_id": "456",
     }
 
@@ -196,11 +196,11 @@ def test_rejects_gate_that_did_not_pass(api, result):
 @pytest.mark.parametrize(
     "kind", ["expired", "old_attempt", "missing", "duplicate", "missing_gate"]
 )
-def test_rejects_unavailable_or_ambiguous_verified_artifact(api, kind):
+def test_rejects_unavailable_or_ambiguous_distribution_artifact(api, kind):
     if kind == "expired":
         api["artifacts"][0]["expired"] = True
     elif kind == "old_attempt":
-        api["artifacts"][0]["name"] = f"verified-distributions-{COMMIT}-1"
+        api["artifacts"][0]["name"] = f"distributions-{COMMIT}-1"
     elif kind == "missing":
         api["artifacts"] = []
     elif kind == "duplicate":
