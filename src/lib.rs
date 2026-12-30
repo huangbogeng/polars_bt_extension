@@ -1,11 +1,15 @@
-//! polars_bt - A high-performance backtesting engine plugin for Polars
-//!
-//! This library provides a Polars plugin for financial backtesting with
-//! efficient order matching and position management.
+#![doc = include_str!("../README.md")]
+#![warn(missing_docs)]
 
 mod diagnostics;
+
+/// Daily cross-sectional portfolio plugin (`mosaic`).
 pub mod mosaic;
+
+/// T0 quote/signal matching plugin (`pulse`).
 pub mod pulse;
+
+/// Intraday and cross-day cross-sectional portfolio plugin (`tempo`).
 pub mod tempo;
 
 use pyo3::prelude::*;

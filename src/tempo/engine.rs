@@ -1,16 +1,26 @@
+//! Tempo timestamp state-machine driver.
+
 use polars::prelude::*;
 
 use super::portfolio::PortfolioState;
 
+/// Borrowed columns and trade date for one timestamp block.
 pub struct TimestampSlice<'a> {
+    /// Derived trade date as a Polars date day number.
     pub trade_date: i32,
+    /// Target weights for the timestamp.
     pub weight: &'a [f64],
+    /// Return from the preceding timestamp to this one.
     pub period_ret: &'a [f64],
+    /// Buy eligibility flags.
     pub buyable: &'a [bool],
+    /// Sell eligibility flags.
     pub sellable: &'a [bool],
+    /// Whether this timestamp rebalances or only marks holdings.
     pub is_rebalance: bool,
 }
 
+/// Validated engine-wide Tempo configuration.
 #[derive(Clone, Copy)]
 pub struct Config {
     asset_num: usize,
@@ -20,6 +30,7 @@ pub struct Config {
 }
 
 impl Config {
+    /// Create a Tempo configuration from validated wrapper kwargs.
     pub fn new(asset_num: usize, st_fee: f64, lg_fee: f64, t1: bool) -> Self {
         Self {
             asset_num,
@@ -30,16 +41,23 @@ impl Config {
     }
 }
 
+/// Snapshot recorded after one timestamp.
 #[derive(Debug, Clone, Copy)]
 pub struct Snapshot {
+    /// Remaining cash after all trades and fees.
     pub cash: f64,
+    /// Cash plus marked holdings.
     pub nav: f64,
+    /// Timestamp turnover relative to current NAV.
     pub turnover: f64,
+    /// Number of holdings above the active-position threshold.
     pub holding_count: i64,
 }
 
+/// Result of running the Tempo engine over a panel.
 #[derive(Debug)]
 pub struct RunOutcome {
+    /// One snapshot per processed timestamp.
     pub snapshots: Vec<Snapshot>,
 }
 
@@ -57,10 +75,16 @@ fn validate_slice(slice: &TimestampSlice<'_>, asset_num: usize) -> PolarsResult<
     Ok(())
 }
 
+/// Run the Tempo state machine over timestamp-ordered slices.
+///
+/// Date changes release T+1 sellable holdings before marking returns.
+/// Rebalance timestamps sell then buy toward target weights; all timestamps
+/// record a snapshot. Returns are marked before rebalancing at each timestamp.
 pub fn run_slices(slices: &[TimestampSlice<'_>], config: Config) -> PolarsResult<RunOutcome> {
     let mut state = PortfolioState::new(config.asset_num);
     let mut snapshots = Vec::with_capacity(slices.len());
     let mut current_date = None;
+    let mut executed = vec![0.0; config.asset_num];
 
     for (time_index, slice) in slices.iter().enumerate() {
         validate_slice(slice, config.asset_num)?;
@@ -72,29 +96,16 @@ pub fn run_slices(slices: &[TimestampSlice<'_>], config: Config) -> PolarsResult
 
         let mut traded_abs = 0.0;
         if slice.is_rebalance {
-            let sell_diff = state.target_differences(slice.weight, time_index)?;
-            let mut executed = vec![0.0; config.asset_num];
-            for asset_index in 0..config.asset_num {
-                let amount = sell_diff[asset_index];
-                if amount < 0.0 && slice.sellable[asset_index] {
-                    executed[asset_index] = amount.max(-state.sellable(asset_index));
-                }
-            }
+            state.sell_executed_into(slice.weight, slice.sellable, &mut executed, time_index)?;
             traded_abs += state.apply_sells(&executed, config.st_fee, time_index)?;
 
-            let buy_diff = state.target_differences(slice.weight, time_index)?;
-            let available_cash = state.cash();
-            let mut cumulative = 0.0;
-            executed.fill(0.0);
-            for asset_index in 0..config.asset_num {
-                let amount = buy_diff[asset_index];
-                let eligible = amount > 0.0 && slice.buyable[asset_index];
-                let candidate = if eligible { amount } else { 0.0 };
-                cumulative += candidate * (1.0 + config.lg_fee);
-                if eligible && cumulative < available_cash {
-                    executed[asset_index] = amount;
-                }
-            }
+            state.buy_executed_into(
+                slice.weight,
+                slice.buyable,
+                config.lg_fee,
+                &mut executed,
+                time_index,
+            )?;
             traded_abs += state.apply_buys(&executed, config.lg_fee, config.t1, time_index)?;
         }
 

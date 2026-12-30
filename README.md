@@ -12,6 +12,16 @@ separate backtesting engines.
 All three engines execute inside the Polars process. They do not serialize a
 DataFrame through Arrow IPC to call Rust.
 
+## Contents
+
+- [Requirements and installation](#requirements-and-installation)
+- [Pulse: T0 quote matching](#pulse-t0-quote-matching)
+- [Mosaic: cross-sectional portfolios](#mosaic-cross-sectional-portfolios)
+- [Tempo: intraday and cross-day portfolios](#tempo-intraday-and-cross-day-portfolios)
+- [Rust API documentation](#rust-api-documentation)
+- [Development](#development)
+- [License](#license)
+
 ## Requirements and installation
 
 - CPython 3.10, 3.11, or 3.12
@@ -26,7 +36,7 @@ pip install --upgrade polars_bt
 
 | polars_bt version | Python Polars |
 | --- | --- |
-| 0.2.4–0.2.5 | Python 3.10: >=2.0.0,<2.1; Python 3.11–3.12: >=2.0.0,<2.2 |
+| 0.2.4–0.2.6 | Python 3.10: >=2.0.0,<2.1; Python 3.11–3.12: >=2.0.0,<2.2 |
 | 0.2.3 | >=2.0.0,<2.1 |
 | 0.2.2 | >=1.44.2,<1.45 |
 | 0.2.1 | >=1.43,<1.44 |
@@ -64,7 +74,9 @@ the supported contract. See the [official 2.0 migration guide](https://docs.pola
 ## Pulse: T0 quote matching
 
 `pulse` retains the original quote-by-quote T0 matcher and returns one Struct
-summary.
+summary from the complete input. The returned fields are `lg_pos`, `st_pos`,
+`lg_win`, `st_win`, `all_signal`, `floating_pnl`, and `realized_pnl`; null
+signals are treated as inactive.
 
 ```python
 import polars as pl
@@ -152,6 +164,7 @@ Mosaic's input contract is intentionally narrow:
   sort or fill missing assets;
 - numeric nulls in `weight`, `ovn_ret`, `ind_ret`, `prev_close`, and `vwap`
   are preserved as NaN semantics rather than silently filled with zero;
+- Boolean inputs must not contain nulls;
 - use it as an eager whole-table expression; it changes the output length;
 - fees default to `st_fee=6e-4` and `lg_fee=1e-4`.
 
@@ -263,6 +276,7 @@ Tempo's contract is:
 - use it as an eager whole-table expression; it changes the output length;
 - numeric nulls become NaN; NaN weights mean zero target and NaN returns mean
   zero return, with bounded warnings available through Polars verbose mode;
+- Boolean nulls are rejected;
 - `t1=True` freezes same-day purchases until the date derived from `datetime`
   changes, while `t1=False` allows same-day sales;
 - output contains one row per datetime with `datetime`, `cash`, `nav`,
@@ -272,11 +286,29 @@ Tempo supports long-only weights. `buyable` and `sellable` describe market
 constraints at the current timestamp; Rust separately tracks the partially
 sellable quantity required by T+1.
 
+## Rust API documentation
+
+Rust sources use standard Rustdoc comments (`//!` for modules and `///` for
+public items). Generate and open the API reference locally with:
+
+```bash
+make doc
+# or: cargo doc --no-deps --open
+```
+
+`make doc` writes HTML to `target/doc/polars_bt/index.html` and treats
+warnings as errors; `make pre-commit` runs the same check. The crate-level
+documentation includes this README. `polars_bt` is distributed as a Python
+extension (`cdylib`) on PyPI and is not published to crates.io, so there is no
+docs.rs page; the crate's Rust API is primarily its `polars_expr` plugins,
+documented alongside the Python wrappers' docstrings.
+
 ## Development
 
 ```bash
 make install-release
 make fmt
+make doc
 make pre-commit
 .venv/bin/python examples/basic_usage.py
 .venv/bin/python benchmarks/benchmark_mosaic.py
@@ -288,8 +320,9 @@ The accepted benchmark scale is 12.5 million rows. Mosaic uses 2,500 days by
 a five-second hard limit measured only around the expression call.
 
 `make fmt` formats Rust and Python sources; `make pre-commit` checks formatting,
-Clippy, Rust tests, Python tests, and Ruff. CI repeats the quality checks and
-tests the installed wheel outside the source checkout on Python 3.10–3.12.
+Clippy, Rustdoc, Rust tests, Python tests, and Ruff. CI repeats the quality
+checks and tests the installed wheel outside the source checkout on Python
+3.10–3.12.
 Fast checks precede parallel Rust checks and distribution builds; a single
 `CI gate` collects all results. Release verifies and publishes the exact
 main CI distributions, with commit/version/hash checks and no rebuild.
@@ -298,4 +331,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the release process and
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/huangbogeng/polars_bt_extension/blob/main/LICENSE).

@@ -88,9 +88,10 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           shared-key: native-checks-v1
-      - name: Run Clippy and Rust tests
+      - name: Run Clippy, Rustdoc, and Rust tests
         run: |
           cargo clippy --locked --package polars_bt --all-targets --all-features -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --document-private-items
           cargo test --locked --all-targets
 
   build-distributions:

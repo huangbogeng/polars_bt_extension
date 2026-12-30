@@ -1,14 +1,25 @@
+//! Bounded verbose-diagnostics inspection for Mosaic inputs.
+//!
+//! Reports retain only anomaly counts and the first location per category, so
+//! memory use does not grow with the number of anomalous rows.
+
 use polars::prelude::*;
 
+/// First location of a diagnostic category.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Location {
+    /// Zero-based day block index.
     pub day_index: usize,
+    /// Asset index inside the day block, when the anomaly is row-specific.
     pub asset_index: Option<usize>,
 }
 
+/// Count and first location for one diagnostic category.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Counter {
+    /// Number of occurrences.
     pub count: usize,
+    /// First occurrence, if any.
     pub first: Option<Location>,
 }
 
@@ -22,26 +33,43 @@ impl Counter {
     }
 }
 
+/// Aggregated anomaly counters for one Mosaic input panel.
 #[derive(Clone, Debug, Default)]
 pub struct MosaicDiagnosticReport {
+    /// NaN target weights.
     pub nan_weight: Counter,
+    /// NaN overnight returns.
     pub nan_ovn_ret: Counter,
+    /// NaN intraday returns.
     pub nan_ind_ret: Counter,
+    /// Infinite target weights.
     pub inf_weight: Counter,
+    /// Infinite overnight returns.
     pub inf_ovn_ret: Counter,
+    /// Infinite intraday returns.
     pub inf_ind_ret: Counter,
+    /// Non-finite or non-positive previous closes.
     pub invalid_prev_close: Counter,
+    /// Non-finite or non-positive VWAP values.
     pub invalid_vwap: Counter,
+    /// Negative target weights.
     pub negative_weight: Counter,
+    /// Overnight or intraday returns below `-1`.
     pub return_below_minus_one: Counter,
+    /// Day blocks containing more than one date value.
     pub mixed_date_blocks: Counter,
+    /// Day blocks mixing rebalance and non-rebalance flags.
     pub mixed_rebalance_blocks: Counter,
+    /// Rebalance days whose target weights sum above `1 + 1e-8`.
     pub overweight_days: Counter,
 }
 
+/// Stable diagnostic code paired with its first location.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FirstDiagnostic {
+    /// Stable uppercase diagnostic code emitted in verbose records.
     pub code: &'static str,
+    /// First location where this code occurred.
     pub location: Location,
 }
 
@@ -80,6 +108,7 @@ impl MosaicDiagnosticReport {
         ]
     }
 
+    /// Return non-zero counts as `(field_name, count)` pairs for summary logs.
     pub fn summary_fields(&self) -> Vec<(&'static str, String)> {
         self.entries()
             .into_iter()
@@ -88,6 +117,7 @@ impl MosaicDiagnosticReport {
             .collect()
     }
 
+    /// Return one first-occurrence diagnostic per non-zero category.
     pub fn first_diagnostics(&self) -> Vec<FirstDiagnostic> {
         self.entries()
             .into_iter()
@@ -100,15 +130,26 @@ impl MosaicDiagnosticReport {
     }
 }
 
+/// Numeric inputs inspected by verbose diagnostics.
 pub struct DiagnosticInputs<'a> {
+    /// Target weights for all rows.
     pub weight: &'a [f64],
+    /// Overnight returns for all rows.
     pub ovn_ret: &'a [f64],
+    /// Intraday returns for all rows.
     pub ind_ret: &'a [f64],
+    /// Previous closes for all rows.
     pub prev_close: &'a [f64],
+    /// VWAP values for all rows.
     pub vwap: &'a [f64],
+    /// Rebalance flags for all rows.
     pub is_rebalance: &'a [bool],
 }
 
+/// Inspect Mosaic inputs without changing execution semantics.
+///
+/// Counts numeric anomalies, inconsistent date/rebalance blocks, and
+/// overweight rebalance days. Diagnostics are best-effort reporting only.
 pub fn inspect_inputs(
     dates: &Series,
     inputs: DiagnosticInputs<'_>,

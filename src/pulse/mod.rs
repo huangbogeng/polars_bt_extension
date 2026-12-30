@@ -1,3 +1,14 @@
+//! T0 quote/signal matching plugin.
+//!
+//! The engine keeps the original quote-by-quote matcher and returns one
+//! scalar summary. The Pulse state model is intentionally separate from the
+//! Mosaic and Tempo portfolio engines.
+
+#![expect(
+    missing_docs,
+    reason = "polars_expr generates undocumented FFI wrapper functions"
+)]
+
 mod exchange;
 mod matcher;
 mod order;
@@ -16,6 +27,7 @@ struct PulseKwargs {
     verbose: bool,
 }
 
+/// Return the scalar summary schema produced by `pulse`.
 pub fn output_type_pulse(_input_fields: &[Field]) -> PolarsResult<Field> {
     Ok(Field::new(
         "output".into(),
@@ -31,6 +43,16 @@ pub fn output_type_pulse(_input_fields: &[Field]) -> PolarsResult<Field> {
     ))
 }
 
+/// Execute one Pulse T0 quote-by-quote backtest.
+///
+/// `inputs` must contain nine columns in wrapper order: `ask_price`,
+/// `bid_price`, `lg_signal`, `st_signal`, `cl_signal`, `cs_signal`, `time_idx`,
+/// `limit_down`, and `limit_up`. Returns one `output` Struct row.
+///
+/// # Panics
+///
+/// Inputs are not fully validated before indexed access; non-empty columns
+/// with valid quote, time, and first-row price-limit values are required.
 #[polars_expr(output_type_func=output_type_pulse)]
 pub fn pulse(inputs: &[Series], kwargs: PulseKwargs) -> PolarsResult<Series> {
     let ask_price_lst = inputs[0].f64()?;

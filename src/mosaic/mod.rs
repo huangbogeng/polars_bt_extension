@@ -1,3 +1,14 @@
+//! Daily cross-sectional portfolio plugin.
+//!
+//! The Python wrapper materializes sorted numeric and Boolean columns and
+//! passes dense fixed-width daily slices. Execution stays eager and row-order
+//! based; no joins, hashing, or asset identifiers are used inside Rust.
+
+#![expect(
+    missing_docs,
+    reason = "polars_expr generates undocumented FFI wrapper functions"
+)]
+
 mod diagnostics;
 mod engine;
 mod output;
@@ -12,6 +23,10 @@ use serde::Deserialize;
 
 use crate::diagnostics::{emit, verbose_enabled, Level};
 
+/// Return the output schema for one completed Mosaic day.
+///
+/// The input `date` dtype is preserved; all other fields are fixed snapshot
+/// columns.
 pub fn output_type_mosaic(input_fields: &[Field]) -> PolarsResult<Field> {
     polars_ensure!(!input_fields.is_empty(), ComputeError: "mosaic requires date input");
     Ok(Field::new(
@@ -26,6 +41,7 @@ pub fn output_type_mosaic(input_fields: &[Field]) -> PolarsResult<Field> {
     ))
 }
 
+/// Keyword arguments passed from the Python wrapper to the Mosaic plugin.
 #[derive(Deserialize)]
 pub struct MosaicKwargs {
     asset_num: usize,
@@ -39,7 +55,7 @@ fn boolean_values(series: &Series) -> PolarsResult<Vec<bool>> {
         values.null_count() == 0,
         ComputeError: "mosaic Boolean inputs cannot contain nulls"
     );
-    Ok(values.iter().map(Option::unwrap).collect())
+    Ok(values.no_null_iter().collect())
 }
 
 fn numeric_values<'a>(series: &'a Series, name: &str) -> PolarsResult<&'a [f64]> {
@@ -51,6 +67,13 @@ fn numeric_values<'a>(series: &'a Series, name: &str) -> PolarsResult<&'a [f64]>
     values.cont_slice()
 }
 
+/// Execute the Mosaic daily portfolio backtest.
+///
+/// `inputs` must contain nine equal-length columns in wrapper order: `date`,
+/// `weight`, `ovn_ret`, `ind_ret`, `buyable`, `sellable`, `prev_close`, `vwap`,
+/// and `is_rebalance`. Rows are interpreted as `asset_num`-wide date blocks.
+/// Returns one `mosaic` Struct row per completed day, truncated early when
+/// negative cash triggers the stop.
 #[polars_expr(output_type_func=output_type_mosaic)]
 pub fn mosaic(inputs: &[Series], kwargs: MosaicKwargs) -> PolarsResult<Series> {
     polars_ensure!(inputs.len() == 9, ComputeError: "mosaic requires exactly 9 inputs");

@@ -1,26 +1,42 @@
+//! Daily Mosaic state-machine driver.
+
 use polars::prelude::*;
 
-use super::portfolio::PortfolioState;
+use super::portfolio::{ExecutionInputs, PortfolioState};
 
+/// Borrowed columns for one date block, all of length `asset_num`.
 pub struct DailySlice<'a> {
+    /// Target weights for the day.
     pub weight: &'a [f64],
+    /// Overnight returns applied before the rebalance.
     pub ovn_ret: &'a [f64],
+    /// Intraday returns applied after the rebalance.
     pub ind_ret: &'a [f64],
+    /// Whether buys are allowed per asset.
     pub buyable: &'a [bool],
+    /// Whether sells are allowed per asset.
     pub sellable: &'a [bool],
+    /// Previous closes used as positive-price eligibility gates.
     pub prev_close: &'a [f64],
+    /// VWAP values used as positive-price eligibility gates.
     pub vwap: &'a [f64],
+    /// Per-asset rebalance flags; any `true` triggers rebalancing.
     pub is_rebalance: &'a [bool],
 }
 
+/// Validated engine-wide Mosaic configuration.
 #[derive(Clone, Copy)]
 pub struct Config {
+    /// Number of assets in each day block.
     pub asset_num: usize,
+    /// Sell fee rate applied to absolute sell turnover.
     pub st_fee: f64,
+    /// Buy fee rate applied to buy turnover.
     pub lg_fee: f64,
 }
 
 impl Config {
+    /// Create a Mosaic configuration from validated wrapper kwargs.
     pub fn new(asset_num: usize, st_fee: f64, lg_fee: f64) -> Self {
         Self {
             asset_num,
@@ -30,23 +46,34 @@ impl Config {
     }
 }
 
+/// Snapshot recorded at the end of one completed day.
 #[derive(Debug, Clone, Copy)]
 pub struct DailySnapshot {
+    /// Remaining cash after all trades and fees.
     pub cash: f64,
+    /// Cash plus marked holdings.
     pub nav: f64,
+    /// Daily turnover relative to closing NAV.
     pub turnover: f64,
+    /// Number of holdings above the active-position threshold.
     pub holding_count: i64,
 }
 
+/// Negative-cash stop recorded after the final snapshot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Halt {
+    /// Day index where the stop triggered.
     pub day_index: usize,
+    /// Cash value that breached the stop threshold.
     pub cash: f64,
 }
 
+/// Result of running the Mosaic engine over a panel.
 #[derive(Debug)]
 pub struct RunOutcome {
+    /// Snapshots for completed days.
     pub snapshots: Vec<DailySnapshot>,
+    /// Set when negative cash truncated the run.
     pub halt: Option<Halt>,
 }
 
@@ -67,10 +94,16 @@ fn validate_day(day: &DailySlice<'_>, asset_num: usize) -> PolarsResult<()> {
     Ok(())
 }
 
+/// Run the Mosaic state machine over date-ordered slices.
+///
+/// Each day applies overnight returns, optionally sells then buys toward
+/// target weights, marks intraday returns, and records a snapshot. A negative
+/// cash stop preserves that day's snapshot and truncates later days.
 pub fn run_slices(days: &[DailySlice<'_>], config: Config) -> PolarsResult<RunOutcome> {
     let mut state = PortfolioState::new(config.asset_num);
     let mut snapshots = Vec::with_capacity(days.len());
     let mut halt = None;
+    let mut executed = vec![0.0; config.asset_num];
 
     for (day_index, day) in days.iter().enumerate() {
         validate_day(day, config.asset_num)?;
@@ -78,42 +111,17 @@ pub fn run_slices(days: &[DailySlice<'_>], config: Config) -> PolarsResult<RunOu
         state.begin_day();
 
         if day.is_rebalance.iter().any(|value| *value) {
-            let sell_diff = state.target_difference(day.weight, day_index, "sell_target")?;
-            let mut executed = vec![0.0; config.asset_num];
-            for index in 0..config.asset_num {
-                let amount = sell_diff[index];
-                if amount < 0.0
-                    && day.sellable[index]
-                    && day.prev_close[index] > 0.0
-                    && day.vwap[index] > 0.0
-                {
-                    executed[index] = amount;
-                }
-            }
+            let inputs = ExecutionInputs {
+                weights: day.weight,
+                buyable: day.buyable,
+                sellable: day.sellable,
+                prev_close: day.prev_close,
+                vwap: day.vwap,
+            };
+            state.sell_executed_into(&inputs, &mut executed, day_index)?;
             state.apply_deals(&executed, config.st_fee, day_index, "sell_execution")?;
 
-            let buy_diff = state.target_difference(day.weight, day_index, "buy_target")?;
-            let mut remaining_cash = state.cash();
-            executed.fill(0.0);
-            for index in 0..config.asset_num {
-                let amount = buy_diff[index];
-                let eligible = amount > 0.0
-                    && day.buyable[index]
-                    && day.prev_close[index] > 0.0
-                    && day.vwap[index] > 0.0;
-                if !eligible {
-                    continue;
-                }
-                let required_cash = amount * (1.0 + config.lg_fee);
-                // Match lofi's relative tolerance for roundoff at the cash boundary.
-                if required_cash <= remaining_cash
-                    || (required_cash.is_finite()
-                        && required_cash - remaining_cash <= 1e-12 * required_cash)
-                {
-                    executed[index] = amount;
-                    remaining_cash -= required_cash;
-                }
-            }
+            state.buy_executed_into(&inputs, config.lg_fee, &mut executed, day_index)?;
             state.apply_deals(&executed, config.lg_fee, day_index, "buy_execution")?;
         }
 

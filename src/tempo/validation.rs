@@ -1,27 +1,79 @@
+//! Single-pass layout and numeric validation for Tempo input panels.
+
 use std::collections::HashSet;
 
 use polars::prelude::*;
 
+/// Validated dense block layout of a Tempo panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
+    /// Number of assets in each complete timestamp block.
     pub asset_num: usize,
+    /// Row offset where each timestamp block starts.
     pub starts: Vec<usize>,
 }
 
-pub struct ValidationInputs<'a> {
+/// Iterator-based Tempo validation inputs.
+///
+/// `assets` is streamed row by row instead of collected into a pointer vector;
+/// only the canonical first-block asset identifiers are retained.
+pub struct ValidationInputs<'a, I> {
+    /// Physical microsecond datetime values.
     pub datetimes: &'a [i64],
-    pub assets: &'a [&'a str],
+    /// Asset identifiers aligned with the other columns.
+    pub assets: I,
+    /// Target weights.
     pub weight: &'a [f64],
+    /// Period returns.
     pub period_ret: &'a [f64],
+    /// Rebalance flags.
     pub is_rebalance: &'a [bool],
 }
 
-fn validate_numeric(inputs: &ValidationInputs<'_>) -> PolarsResult<()> {
-    for row in 0..inputs.datetimes.len() {
-        let datetime = inputs.datetimes[row];
-        let asset = inputs.assets[row];
-        let weight = inputs.weight[row];
-        let period_ret = inputs.period_ret[row];
+/// Validate weights, returns, datetime ordering, block shape, and asset order.
+///
+/// Checks numeric values and block layout in one pass. Rejects duplicate
+/// assets in the first block, incomplete blocks, changed asset order between
+/// blocks, non-increasing datetimes, mixed rebalance flags, negative weights,
+/// and infinite weights or returns.
+pub fn validate_layout<'a, I>(inputs: ValidationInputs<'a, I>) -> PolarsResult<Layout>
+where
+    I: Iterator<Item = &'a str>,
+{
+    let row_count = inputs.datetimes.len();
+    polars_ensure!(
+        inputs.weight.len() == row_count
+            && inputs.period_ret.len() == row_count
+            && inputs.is_rebalance.len() == row_count,
+        ShapeMismatch: "all tempo validation inputs must have equal length"
+    );
+    if row_count == 0 {
+        return Ok(Layout {
+            asset_num: 0,
+            starts: Vec::new(),
+        });
+    }
+
+    let rows = inputs
+        .datetimes
+        .iter()
+        .zip(inputs.weight)
+        .zip(inputs.period_ret)
+        .zip(inputs.is_rebalance)
+        .zip(inputs.assets);
+
+    let first_datetime = inputs.datetimes[0];
+    let mut current_datetime = first_datetime;
+    let mut block_start = 0usize;
+    let mut block_len = 0usize;
+    let mut block_rebalance = inputs.is_rebalance[0];
+    let mut first_block = true;
+    let mut asset_num = 0usize;
+    let mut canonical: Vec<&'a str> = Vec::new();
+    let mut seen: HashSet<&'a str> = HashSet::new();
+    let mut starts = Vec::new();
+
+    for (row, ((((&datetime, &weight), &period_ret), &is_rebalance), asset)) in rows.enumerate() {
         polars_ensure!(
             !weight.is_infinite(),
             ComputeError:
@@ -38,93 +90,82 @@ fn validate_numeric(inputs: &ValidationInputs<'_>) -> PolarsResult<()> {
             ComputeError:
             "tempo period_ret cannot be infinite: row={row} datetime={datetime} asset={asset}"
         );
-    }
-    Ok(())
-}
 
-pub fn validate_layout(inputs: ValidationInputs<'_>) -> PolarsResult<Layout> {
-    let row_count = inputs.datetimes.len();
-    polars_ensure!(
-        inputs.assets.len() == row_count
-            && inputs.weight.len() == row_count
-            && inputs.period_ret.len() == row_count
-            && inputs.is_rebalance.len() == row_count,
-        ShapeMismatch: "all tempo validation inputs must have equal length"
-    );
-    if row_count == 0 {
-        return Ok(Layout {
-            asset_num: 0,
-            starts: Vec::new(),
-        });
-    }
-
-    validate_numeric(&inputs)?;
-
-    let first_datetime = inputs.datetimes[0];
-    let asset_num = inputs
-        .datetimes
-        .iter()
-        .take_while(|value| **value == first_datetime)
-        .count();
-    let mut seen = HashSet::with_capacity(asset_num);
-    for (asset_index, asset) in inputs.assets[..asset_num].iter().enumerate() {
-        polars_ensure!(
-            seen.insert(*asset),
-            ComputeError:
-            "tempo duplicate asset in first block: row={asset_index} \
-             datetime={first_datetime} asset={asset}"
-        );
-    }
-
-    let canonical = &inputs.assets[..asset_num];
-    let mut starts = Vec::with_capacity(row_count / asset_num + 1);
-    let mut start = 0;
-    let mut previous_datetime = None;
-    while start < row_count {
-        let datetime = inputs.datetimes[start];
-        if let Some(previous) = previous_datetime {
+        if row > 0 && datetime != current_datetime {
+            if first_block {
+                asset_num = block_len;
+                first_block = false;
+            } else {
+                let actual = row - block_start;
+                polars_ensure!(
+                    actual == asset_num,
+                    ShapeMismatch:
+                    "tempo incomplete asset block: row={block_start} datetime={current_datetime} \
+                     expected={asset_num} actual={actual}"
+                );
+            }
+            starts.push(block_start);
             polars_ensure!(
-                datetime > previous,
+                datetime > current_datetime,
                 ComputeError:
                 "tempo datetime must be strictly increasing between blocks: \
-                 row={start} datetime={datetime} previous={previous}"
+                 row={row} datetime={datetime} previous={current_datetime}"
             );
+            current_datetime = datetime;
+            block_start = row;
+            block_len = 0;
+            block_rebalance = is_rebalance;
         }
-        let mut end = start + 1;
-        while end < row_count && inputs.datetimes[end] == datetime {
-            end += 1;
-        }
-        let actual = end - start;
-        polars_ensure!(
-            actual == asset_num,
-            ShapeMismatch:
-            "tempo incomplete asset block: row={start} datetime={datetime} \
-             expected={asset_num} actual={actual}"
-        );
 
-        let first_rebalance = inputs.is_rebalance[start];
-        for row in start + 1..end {
+        if first_block {
             polars_ensure!(
-                inputs.is_rebalance[row] == first_rebalance,
+                seen.insert(asset),
+                ComputeError:
+                "tempo duplicate asset in first block: row={row} \
+                 datetime={first_datetime} asset={asset}"
+            );
+            polars_ensure!(
+                is_rebalance == block_rebalance,
                 ComputeError:
                 "tempo mixed is_rebalance inside block: row={row} datetime={datetime}"
             );
-        }
-        for (asset_index, expected) in canonical.iter().enumerate() {
-            let row = start + asset_index;
-            let asset = inputs.assets[row];
+            canonical.push(asset);
+        } else {
+            let actual = block_len + 1;
             polars_ensure!(
-                asset == *expected,
+                block_len < asset_num,
+                ShapeMismatch:
+                "tempo incomplete asset block: row={block_start} datetime={current_datetime} \
+                 expected={asset_num} actual={actual}"
+            );
+            polars_ensure!(
+                is_rebalance == block_rebalance,
+                ComputeError:
+                "tempo mixed is_rebalance inside block: row={row} datetime={datetime}"
+            );
+            let expected = canonical[block_len];
+            polars_ensure!(
+                asset == expected,
                 ShapeMismatch:
                 "tempo asset order mismatch: row={row} datetime={datetime} \
                  asset={asset} expected={expected}"
             );
         }
-
-        starts.push(start);
-        previous_datetime = Some(datetime);
-        start = end;
+        block_len += 1;
     }
+
+    if first_block {
+        asset_num = block_len;
+    } else {
+        let actual = row_count - block_start;
+        polars_ensure!(
+            actual == asset_num,
+            ShapeMismatch:
+            "tempo incomplete asset block: row={block_start} datetime={current_datetime} \
+             expected={asset_num} actual={actual}"
+        );
+    }
+    starts.push(block_start);
 
     Ok(Layout { asset_num, starts })
 }
@@ -139,10 +180,10 @@ mod tests {
         weight: &'a [f64],
         period_ret: &'a [f64],
         is_rebalance: &'a [bool],
-    ) -> ValidationInputs<'a> {
+    ) -> ValidationInputs<'a, std::iter::Copied<std::slice::Iter<'a, &'a str>>> {
         ValidationInputs {
             datetimes,
-            assets,
+            assets: assets.iter().copied(),
             weight,
             period_ret,
             is_rebalance,
@@ -151,9 +192,10 @@ mod tests {
 
     #[test]
     fn infers_layout_from_complete_ordered_blocks() {
+        let assets = ["A", "B", "A", "B"];
         let data = ValidationInputs {
             datetimes: &[1, 1, 2, 2],
-            assets: &["A", "B", "A", "B"],
+            assets: assets.iter().copied(),
             weight: &[0.5, 0.4, 0.0, 0.8],
             period_ret: &[0.0; 4],
             is_rebalance: &[true, true, false, false],

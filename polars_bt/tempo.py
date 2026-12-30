@@ -27,6 +27,39 @@ def tempo(
     st_fee: float = 6e-4,
     lg_fee: float = 1e-4,
 ) -> pl.Expr:
+    """Run the intraday and cross-day Tempo backtest as a Polars expression.
+
+    The input must be a materialized panel sorted by ``(datetime, asset)``.
+    Every timestamp must contain the same assets in the same order, with the
+    first timestamp defining the canonical asset vector. Use the expression
+    with eager ``DataFrame.select``; it is non-elementwise and changes output
+    length, returning one ``tempo`` Struct row per input timestamp.
+
+    ``period_ret`` is the return from the preceding timestamp to the current
+    one and is applied before any rebalance. ``is_rebalance=False`` marks
+    holdings and emits a snapshot without trading. Numeric nulls become NaN
+    (NaN weights mean zero target, NaN returns mean zero return); Boolean
+    nulls are rejected.
+
+    Args:
+        datetime: Timestamp column; cast to microsecond ``Datetime``.
+        asset: Asset identifier column; cast to String.
+        weight: Long-only target weight for each asset; finite, non-negative,
+            or NaN.
+        period_ret: Return from the preceding timestamp; must be finite or NaN.
+        buyable: Whether buying is allowed at this timestamp.
+        sellable: Whether selling is allowed at this timestamp.
+        is_rebalance: Whether this timestamp rebalances; must be uniform within
+            a timestamp block.
+        t1: If true, freeze same-day purchases until the derived trade date
+            changes; if false, allow same-day sales.
+        st_fee: Sell fee rate; must be finite and non-negative.
+        lg_fee: Buy fee rate; must be finite and non-negative.
+
+    Returns:
+        A ``pl.Expr`` producing a Struct column with fields ``datetime``,
+        ``cash``, ``nav``, ``turnover``, and ``holding_count``.
+    """
     datetime_expr = _expr(datetime).cast(pl.Datetime("us"))
     return register_plugin_function(
         args=[

@@ -26,11 +26,7 @@ Repository = "https://github.com/huangbogeng/polars_bt_extension"
 Issues = "https://github.com/huangbogeng/polars_bt_extension/issues"
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "mypy"]
+dev = ["pytest", "ruff"]
 
 [tool.maturin]
 module-name = "polars_bt._internal"
-
-[[tool.mypy.overrides]]
-module = "polars.utils.udfs"
-ignore_missing_imports = true

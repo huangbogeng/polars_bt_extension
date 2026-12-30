@@ -29,6 +29,37 @@ def mosaic(
     st_fee: float = 6e-4,
     lg_fee: float = 1e-4,
 ) -> pl.Expr:
+    """Run the daily cross-sectional Mosaic backtest as a Polars expression.
+
+    The input must be a materialized, date-major panel sorted by ``(date,
+    asset)``, with exactly ``asset_num`` rows per date and a stable asset row
+    order across dates. Use the expression with eager ``DataFrame.select``;
+    it is non-elementwise and changes output length, returning one ``mosaic``
+    Struct row per completed day (or fewer after a negative-cash stop).
+
+    Numeric nulls are converted to NaN before reaching Rust: NaN weights mean
+    zero target, NaN returns mean zero return, and NaN or non-positive prices
+    prevent execution. Boolean nulls are rejected.
+
+    Args:
+        date: Date column used as the first output field and to select row
+            dates for each completed day.
+        weight: Target portfolio weight for each asset.
+        ovn_ret: Overnight return applied before the rebalance.
+        ind_ret: Intraday return applied after the rebalance.
+        buyable: Whether buying is allowed for each asset.
+        sellable: Whether selling is allowed for each asset.
+        prev_close: Previous close used as a positive-price eligibility gate.
+        vwap: VWAP used as a positive-price eligibility gate.
+        is_rebalance: Per-asset rebalance flags; any true triggers rebalancing.
+        asset_num: Number of assets in every date block; must be positive.
+        st_fee: Sell fee rate; must be finite and non-negative.
+        lg_fee: Buy fee rate; must be finite and non-negative.
+
+    Returns:
+        A ``pl.Expr`` producing a Struct column with fields ``date``, ``cash``,
+        ``nav``, ``turnover``, and ``holding_count``.
+    """
     return register_plugin_function(
         args=[
             _expr(date),

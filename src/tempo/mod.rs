@@ -1,3 +1,15 @@
+//! Intraday and cross-day cross-sectional portfolio plugin.
+//!
+//! The Python wrapper supplies materialized datetime-major panels and a
+//! derived trade date. Rust validates layout and asset order in one streaming
+//! pass before running the state machine; it never joins, hashes, or sorts
+//! assets.
+
+#![expect(
+    missing_docs,
+    reason = "polars_expr generates undocumented FFI wrapper functions"
+)]
+
 mod diagnostics;
 mod engine;
 mod output;
@@ -13,6 +25,10 @@ use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 use validation::{validate_layout, ValidationInputs};
 
+/// Return the output schema for one Tempo timestamp.
+///
+/// The input `datetime` dtype is preserved; all other fields are fixed
+/// snapshot columns.
 pub fn output_type_tempo(input_fields: &[Field]) -> PolarsResult<Field> {
     polars_ensure!(
         !input_fields.is_empty(),
@@ -30,6 +46,7 @@ pub fn output_type_tempo(input_fields: &[Field]) -> PolarsResult<Field> {
     ))
 }
 
+/// Keyword arguments passed from the Python wrapper to the Tempo plugin.
 #[derive(Deserialize)]
 pub struct TempoKwargs {
     t1: bool,
@@ -52,7 +69,7 @@ fn boolean_values(series: &Series, name: &str) -> PolarsResult<Vec<bool>> {
         values.null_count() == 0,
         ComputeError: "tempo Boolean input {name} cannot contain nulls"
     );
-    Ok(values.iter().map(Option::unwrap).collect())
+    Ok(values.no_null_iter().collect())
 }
 
 fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
@@ -77,7 +94,6 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
 
     let datetime_series = inputs[0].rechunk();
     let trade_date_series = inputs[1].rechunk();
-    let asset_series = inputs[2].rechunk();
     let weight_series = inputs[3].rechunk();
     let period_ret_series = inputs[4].rechunk();
 
@@ -95,12 +111,11 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
     );
     let trade_dates = trade_date_values.physical().cont_slice()?;
 
-    let asset_values = asset_series.str()?;
+    let asset_values = inputs[2].str()?;
     polars_ensure!(
         asset_values.null_count() == 0,
         ComputeError: "tempo asset cannot contain nulls"
     );
-    let assets = asset_values.iter().map(Option::unwrap).collect::<Vec<_>>();
 
     let weight = numeric_values(&weight_series, "weight")?;
     let period_ret = numeric_values(&period_ret_series, "period_ret")?;
@@ -110,7 +125,7 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
 
     let layout = validate_layout(ValidationInputs {
         datetimes,
-        assets: &assets,
+        assets: asset_values.no_null_iter(),
         weight,
         period_ret,
         is_rebalance: &is_rebalance,
@@ -185,6 +200,12 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
     build_output(output_datetimes, &snapshots)
 }
 
+/// Execute the Tempo timestamp portfolio backtest.
+///
+/// `inputs` must contain eight equal-length columns in wrapper order:
+/// `datetime`, `trade_date`, `asset`, `weight`, `period_ret`, `buyable`,
+/// `sellable`, and `is_rebalance`. Returns one `tempo` Struct row per input
+/// timestamp block.
 #[polars_expr(output_type_func=output_type_tempo)]
 pub fn tempo(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
     tempo_impl(inputs, kwargs)

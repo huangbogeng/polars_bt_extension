@@ -1,7 +1,10 @@
+//! Mosaic result construction.
+
 use polars::prelude::*;
 
 use super::engine::DailySnapshot;
 
+/// Build the `mosaic` Struct Series from selected dates and daily snapshots.
 pub fn build_output(mut dates: Series, snapshots: &[DailySnapshot]) -> PolarsResult<Series> {
     dates.rename("date".into());
     let out = [

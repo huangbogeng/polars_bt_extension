@@ -1,7 +1,10 @@
+//! Tempo result construction.
+
 use polars::prelude::*;
 
 use super::engine::Snapshot;
 
+/// Build the `tempo` Struct Series from selected datetimes and snapshots.
 pub fn build_output(mut datetimes: Series, snapshots: &[Snapshot]) -> PolarsResult<Series> {
     datetimes.rename("datetime".into());
     let out = [

@@ -8,8 +8,7 @@ Polars >=2.0.0,<2.2. Polars 2.1 requires Python >=3.11.
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python \
-  -r requirements.txt mypy
+uv pip install --python .venv/bin/python -r requirements.txt
 make install-release
 ```
 
@@ -19,8 +18,13 @@ Format sources, then run the complete local gate before submitting a change:
 
 ```bash
 make fmt
+make doc
 make pre-commit
 ```
+
+`make doc` generates Rust API HTML in `target/doc/polars_bt/` and fails on
+Rustdoc warnings. Keep module and public-item Rustdoc comments current when
+changing Rust types or plugin contracts.
 
 For performance-sensitive engine changes, also run the corresponding benchmark:
 
