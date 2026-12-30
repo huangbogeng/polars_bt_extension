@@ -7,14 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-30
+
 ### Changed
 
 - Optimize Mosaic and Tempo hot paths by caching portfolio aggregates, fusing
   target calculation with execution filtering, reusing scratch buffers, and
   validating Tempo inputs in one streaming pass without collecting all asset
   pointers
-- Document Rust modules and public items with Rustdoc, add wrapper docstrings,
-  and check Rustdoc warnings in `make pre-commit` and CI
+- Document Rust modules and public items with Rustdoc, add Python wrapper
+  docstrings, and check Rustdoc warnings in `make pre-commit` and CI
+- Polish README navigation and engine contracts
+
+### Removed
+
+- Remove the unused `polars_bt.typing` module and orphaned mypy configuration
 
 ## [0.2.5] - 2026-11-25
 
@@ -123,7 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Position management
 - Python API
 
-[Unreleased]: https://github.com/huangbogeng/polars_bt_extension/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/huangbogeng/polars_bt_extension/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/huangbogeng/polars_bt_extension/compare/v0.2.5...v0.2.6
 [0.2.2]: https://github.com/huangbogeng/polars_bt_extension/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/huangbogeng/polars_bt_extension/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/huangbogeng/polars_bt_extension/compare/v0.1.2...v0.2.0
