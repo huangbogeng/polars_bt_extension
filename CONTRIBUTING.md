@@ -8,8 +8,7 @@ Polars >=2.0.0,<2.2. Polars 2.1 requires Python >=3.11.
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python \
-  -r requirements.txt mypy
+uv pip install --python .venv/bin/python -r requirements.txt
 make install-release
 ```
 
