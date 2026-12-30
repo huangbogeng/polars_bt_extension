@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Optimize Mosaic and Tempo hot paths by caching portfolio aggregates, fusing
+  target calculation with execution filtering, reusing scratch buffers, and
+  validating Tempo inputs in one streaming pass without collecting all asset
+  pointers
+- Document Rust modules and public items with Rustdoc, add wrapper docstrings,
+  and check Rustdoc warnings in `make pre-commit` and CI
+
 ## [0.2.5] - 2026-11-25
 
 ### Fixed
