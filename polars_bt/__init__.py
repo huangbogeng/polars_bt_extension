@@ -1,3 +1,5 @@
+"""Rust-backed Polars expression plugins for T0 and cross-sectional backtesting."""
+
 from __future__ import annotations
 import importlib.metadata
 
