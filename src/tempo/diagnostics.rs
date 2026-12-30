@@ -1,12 +1,20 @@
+//! Bounded verbose-diagnostics inspection for Tempo inputs.
+
+/// First location of a diagnostic category.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Location {
+    /// Zero-based timestamp block index.
     pub time_index: usize,
+    /// Asset index inside the timestamp block, when row-specific.
     pub asset_index: Option<usize>,
 }
 
+/// Count and first location for one diagnostic category.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Counter {
+    /// Number of occurrences.
     pub count: usize,
+    /// First occurrence, if any.
     pub first: Option<Location>,
 }
 
@@ -20,17 +28,25 @@ impl Counter {
     }
 }
 
+/// Aggregated anomaly counters for one Tempo input panel.
 #[derive(Clone, Debug, Default)]
 pub struct TempoDiagnosticReport {
+    /// NaN target weights.
     pub nan_weight: Counter,
+    /// NaN period returns.
     pub nan_period_ret: Counter,
+    /// Period returns below `-1`.
     pub return_below_minus_one: Counter,
+    /// Rebalance timestamps whose target weights sum above `1 + 1e-8`.
     pub overweight_timestamps: Counter,
 }
 
+/// Stable diagnostic code paired with its first location.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FirstDiagnostic {
+    /// Stable uppercase diagnostic code emitted in verbose records.
     pub code: &'static str,
+    /// First location where this code occurred.
     pub location: Location,
 }
 
@@ -52,6 +68,7 @@ impl TempoDiagnosticReport {
         ]
     }
 
+    /// Return non-zero counts as `(field_name, count)` pairs for summary logs.
     pub fn summary_fields(&self) -> Vec<(&'static str, String)> {
         self.entries()
             .into_iter()
@@ -60,6 +77,7 @@ impl TempoDiagnosticReport {
             .collect()
     }
 
+    /// Return one first-occurrence diagnostic per non-zero category.
     pub fn first_diagnostics(&self) -> Vec<FirstDiagnostic> {
         self.entries()
             .into_iter()
@@ -72,6 +90,10 @@ impl TempoDiagnosticReport {
     }
 }
 
+/// Inspect Tempo inputs without changing execution semantics.
+///
+/// Counts NaN weights/returns, returns below `-1`, and overweight rebalance
+/// timestamps using bounded counters.
 pub fn inspect_inputs(
     weight: &[f64],
     period_ret: &[f64],

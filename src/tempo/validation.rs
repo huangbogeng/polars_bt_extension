@@ -1,21 +1,41 @@
+//! Single-pass layout and numeric validation for Tempo input panels.
+
 use std::collections::HashSet;
 
 use polars::prelude::*;
 
+/// Validated dense block layout of a Tempo panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
+    /// Number of assets in each complete timestamp block.
     pub asset_num: usize,
+    /// Row offset where each timestamp block starts.
     pub starts: Vec<usize>,
 }
 
+/// Iterator-based Tempo validation inputs.
+///
+/// `assets` is streamed row by row instead of collected into a pointer vector;
+/// only the canonical first-block asset identifiers are retained.
 pub struct ValidationInputs<'a, I> {
+    /// Physical microsecond datetime values.
     pub datetimes: &'a [i64],
+    /// Asset identifiers aligned with the other columns.
     pub assets: I,
+    /// Target weights.
     pub weight: &'a [f64],
+    /// Period returns.
     pub period_ret: &'a [f64],
+    /// Rebalance flags.
     pub is_rebalance: &'a [bool],
 }
 
+/// Validate weights, returns, datetime ordering, block shape, and asset order.
+///
+/// Checks numeric values and block layout in one pass. Rejects duplicate
+/// assets in the first block, incomplete blocks, changed asset order between
+/// blocks, non-increasing datetimes, mixed rebalance flags, negative weights,
+/// and infinite weights or returns.
 pub fn validate_layout<'a, I>(inputs: ValidationInputs<'a, I>) -> PolarsResult<Layout>
 where
     I: Iterator<Item = &'a str>,

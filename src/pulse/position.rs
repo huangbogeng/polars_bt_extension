@@ -1,26 +1,38 @@
+//! Pulse position tracking and summary metrics.
+
 use crate::pulse::order::OrderDirection;
 
-/// Position direction enumeration
+/// Position direction enumeration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PositionDirection {
+    /// Net long exposure.
     Long,
+    /// Net short exposure.
     Short,
+    /// No open exposure.
     Flat,
 }
 
-/// Backtest result summary structure
+/// Backtest result summary structure.
 #[derive(Debug, Clone, Copy)]
 pub struct Summary {
+    /// Total long position quantity.
     pub lg_pos: u64,
+    /// Total short position quantity.
     pub st_pos: u64,
+    /// Number of profitable long positions closed by a sell.
     pub lg_win: u64,
+    /// Number of profitable short positions closed by a buy.
     pub st_win: u64,
+    /// Number of completed position rounds/signals.
     pub all_signal: u64,
+    /// Unrealized P&L at the latest quote update.
     pub floating_pnl: f64,
+    /// Realized P&L from closed exposure.
     pub realized_pnl: f64,
 }
 
-/// Position management structure for tracking trading positions and P&L
+/// Position management structure for tracking trading positions and P&L.
 #[derive(Debug)]
 pub struct Position {
     floating_pnl: f64,
@@ -39,6 +51,7 @@ pub struct Position {
     lg_win: u64,
     st_win: u64,
 
+    /// Number of completed position rounds/signals.
     pub all_signal: u64,
 }
 
@@ -66,7 +79,7 @@ impl Default for Position {
 }
 
 impl Position {
-    /// Create a new position with the specified previous position limit
+    /// Create a new position with the specified previous position limit.
     pub fn new(prev_pos: u64) -> Self {
         Self {
             prev_pos,
@@ -74,17 +87,17 @@ impl Position {
         }
     }
 
-    /// Get available long position quantity
+    /// Get available long position quantity.
     pub fn get_long_avl_qty(&self) -> u64 {
         self.prev_pos - self.lg_pos
     }
 
-    /// Get available short position quantity
+    /// Get available short position quantity.
     pub fn get_short_avl_qty(&self) -> u64 {
         self.prev_pos - self.st_pos
     }
 
-    /// Get current exposure (position direction and quantity)
+    /// Get current exposure (position direction and quantity).
     pub fn get_exposure(&self) -> (PositionDirection, u64) {
         match self.lg_pos.cmp(&self.st_pos) {
             std::cmp::Ordering::Greater => (PositionDirection::Long, self.lg_pos - self.st_pos),
@@ -93,7 +106,7 @@ impl Position {
         }
     }
 
-    /// Get position summary with all metrics
+    /// Get position summary with all metrics.
     pub fn get_summary(&self) -> Summary {
         Summary {
             lg_pos: self.lg_pos,
@@ -128,7 +141,7 @@ impl Position {
         }
     }
 
-    /// Update position after a deal is executed
+    /// Update position after a deal is executed.
     pub fn update_deal(&mut self, deal_price: f64, deal_qty: u64, direction: OrderDirection) {
         let (old_exposure_direction, old_exposure_qty) = self.get_exposure();
 
@@ -206,7 +219,7 @@ impl Position {
         }
     }
 
-    /// Update market prices and recalculate floating P&L
+    /// Update market prices and recalculate floating P&L.
     pub fn update_price(&mut self, ask_price: f64, bid_price: f64) {
         if ask_price > 0.0 {
             self.ask_price = ask_price;

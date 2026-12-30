@@ -1,3 +1,5 @@
+//! Pulse exchange simulator and order queue.
+
 use std::collections::VecDeque;
 
 use super::matcher::{DefaultMatcher, EasyMatcher, MarketData, Matcher};
@@ -5,6 +7,10 @@ use super::order::{Order, OrderDirection};
 use super::position::Position;
 
 /// Low-frequency exchange simulator for the Pulse T0 engine.
+///
+/// The matcher is selected by the `LOFIEX_MATCHER` environment variable:
+/// `easy` selects [`EasyMatcher`], and every other value selects
+/// [`DefaultMatcher`].
 pub struct LofiEx {
     orders: VecDeque<(u64, Order)>,
 
@@ -27,6 +33,7 @@ pub struct LofiEx {
 }
 
 impl LofiEx {
+    /// Create a simulator with a previous-position cap and first-row limits.
     pub fn new(prev_pos: u64, limit_dn: f64, limit_up: f64, verbose: bool) -> Self {
         let matcher: Box<dyn Matcher> = match std::env::var("LOFIEX_MATCHER").as_deref() {
             Ok("default") | Err(_) => Box::new(DefaultMatcher),
@@ -58,6 +65,7 @@ impl LofiEx {
         }
     }
 
+    /// Update quote prices and limit-touch state, then match due resting orders.
     pub fn on_quote(&mut self, ask_price: f64, bid_price: f64, now: u64) {
         self.now = now;
 
@@ -123,6 +131,7 @@ impl LofiEx {
         self.orders.push_back((self.now, order));
     }
 
+    /// Queue a long order unless the price is at or outside the daily limits.
     pub fn buy(&mut self, price: f64, qty: u64) {
         if price >= self.limit_up || price <= self.limit_dn {
             return;
@@ -130,6 +139,7 @@ impl LofiEx {
         self.on_order(Order::new(qty, price, OrderDirection::Long, self.now));
     }
 
+    /// Queue a short order unless the price is at or outside the daily limits.
     pub fn sell(&mut self, price: f64, qty: u64) {
         if price >= self.limit_up || price <= self.limit_dn {
             return;

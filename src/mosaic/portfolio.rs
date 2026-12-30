@@ -1,3 +1,5 @@
+//! Mosaic portfolio state and daily execution accounting.
+
 use polars::prelude::*;
 
 fn ensure_finite(
@@ -32,14 +34,24 @@ fn bail_non_finite(
     )
 }
 
+/// Borrowed daily columns used to filter executable orders.
 pub struct ExecutionInputs<'a> {
+    /// Target weights for the day.
     pub weights: &'a [f64],
+    /// Buy eligibility flags.
     pub buyable: &'a [bool],
+    /// Sell eligibility flags.
     pub sellable: &'a [bool],
+    /// Previous closes used as positive-price eligibility gates.
     pub prev_close: &'a [f64],
+    /// VWAP values used as positive-price eligibility gates.
     pub vwap: &'a [f64],
 }
 
+/// Mutable Mosaic portfolio state.
+///
+/// Holdings are indexed by asset row position; all methods preserve the
+/// original asset-order execution and error precedence.
 #[derive(Debug, Clone)]
 pub struct PortfolioState {
     hold: Vec<f64>,
@@ -53,6 +65,7 @@ pub struct PortfolioState {
 }
 
 impl PortfolioState {
+    /// Create a fully cash portfolio with `asset_num` zero holdings.
     pub fn new(asset_num: usize) -> Self {
         Self {
             hold: vec![0.0; asset_num],
@@ -64,11 +77,15 @@ impl PortfolioState {
         }
     }
 
+    /// Reset per-day trade and turnover accumulators.
     pub fn begin_day(&mut self) {
         self.daily_trade_abs = 0.0;
         self.daily_turnover = 0.0;
     }
 
+    /// Apply one return vector to holdings and refresh cached aggregates.
+    ///
+    /// NaN returns are treated as zero return; non-finite holdings are errors.
     pub fn apply_returns(
         &mut self,
         returns: &[f64],
@@ -98,6 +115,7 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Write executable sell amounts using current NAV and sell constraints.
     pub fn sell_executed_into(
         &self,
         inputs: &ExecutionInputs<'_>,
@@ -132,6 +150,10 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Write executable buy amounts using remaining cash in asset order.
+    ///
+    /// Whole orders are filled if cash covers amount plus fee within the
+    /// lofi-compatible relative tolerance; rejected orders leave cash available.
     pub fn buy_executed_into(
         &self,
         inputs: &ExecutionInputs<'_>,
@@ -179,6 +201,7 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Apply signed deal amounts, update cash/fees, and refresh cached totals.
     pub fn apply_deals(
         &mut self,
         amounts: &[f64],
@@ -253,6 +276,7 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Finalize daily turnover as `daily_trade_abs / nav`, or zero for tiny NAV.
     pub fn finalize_turnover(&mut self, day_index: usize) -> PolarsResult<()> {
         let nav = ensure_finite(
             self.nav(),
@@ -277,23 +301,28 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Return cash plus cached holdings value.
     pub fn nav(&self) -> f64 {
         self.cash + self.holdings_total
     }
 
+    /// Return current cash balance.
     pub fn cash(&self) -> f64 {
         self.cash
     }
 
+    /// Return the most recently finalized daily turnover.
     pub fn turnover(&self) -> f64 {
         self.daily_turnover
     }
 
+    /// Return the raw holdings vector for tests.
     #[cfg(test)]
     pub fn holdings(&self) -> &[f64] {
         &self.hold
     }
 
+    /// Return the cached count of holdings above the active-position threshold.
     pub fn holding_count(&self) -> i64 {
         self.holding_count
     }

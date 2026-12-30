@@ -1,3 +1,15 @@
+//! Intraday and cross-day cross-sectional portfolio plugin.
+//!
+//! The Python wrapper supplies materialized datetime-major panels and a
+//! derived trade date. Rust validates layout and asset order in one streaming
+//! pass before running the state machine; it never joins, hashes, or sorts
+//! assets.
+
+#![expect(
+    missing_docs,
+    reason = "polars_expr generates undocumented FFI wrapper functions"
+)]
+
 mod diagnostics;
 mod engine;
 mod output;
@@ -13,6 +25,10 @@ use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 use validation::{validate_layout, ValidationInputs};
 
+/// Return the output schema for one Tempo timestamp.
+///
+/// The input `datetime` dtype is preserved; all other fields are fixed
+/// snapshot columns.
 pub fn output_type_tempo(input_fields: &[Field]) -> PolarsResult<Field> {
     polars_ensure!(
         !input_fields.is_empty(),
@@ -30,6 +46,7 @@ pub fn output_type_tempo(input_fields: &[Field]) -> PolarsResult<Field> {
     ))
 }
 
+/// Keyword arguments passed from the Python wrapper to the Tempo plugin.
 #[derive(Deserialize)]
 pub struct TempoKwargs {
     t1: bool,
@@ -183,6 +200,12 @@ fn tempo_impl(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
     build_output(output_datetimes, &snapshots)
 }
 
+/// Execute the Tempo timestamp portfolio backtest.
+///
+/// `inputs` must contain eight equal-length columns in wrapper order:
+/// `datetime`, `trade_date`, `asset`, `weight`, `period_ret`, `buyable`,
+/// `sellable`, and `is_rebalance`. Returns one `tempo` Struct row per input
+/// timestamp block.
 #[polars_expr(output_type_func=output_type_tempo)]
 pub fn tempo(inputs: &[Series], kwargs: TempoKwargs) -> PolarsResult<Series> {
     tempo_impl(inputs, kwargs)

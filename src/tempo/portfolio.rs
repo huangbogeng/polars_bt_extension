@@ -1,3 +1,5 @@
+//! Tempo portfolio state with separate total and T+1-sellable holdings.
+
 use polars::prelude::*;
 
 fn ensure_finite(
@@ -32,6 +34,10 @@ fn bail_non_finite(
     )
 }
 
+/// Mutable Tempo portfolio state.
+///
+/// `hold` tracks total exposure and `sellable_hold` tracks what may be sold
+/// under T+1; cached aggregate fields stay in sync with `hold`.
 #[derive(Debug, Clone)]
 pub struct PortfolioState {
     hold: Vec<f64>,
@@ -44,6 +50,7 @@ pub struct PortfolioState {
 }
 
 impl PortfolioState {
+    /// Create a fully cash portfolio with `asset_num` zero holdings.
     pub fn new(asset_num: usize) -> Self {
         Self {
             hold: vec![0.0; asset_num],
@@ -54,10 +61,15 @@ impl PortfolioState {
         }
     }
 
+    /// Make all current holdings sellable at a new trade date.
     pub fn release_t1(&mut self) {
         self.sellable_hold.clone_from(&self.hold);
     }
 
+    /// Mark both holding vectors with the period return and refresh aggregates.
+    ///
+    /// NaN returns are treated as zero return; infinite clean returns or
+    /// non-finite resulting state are errors.
     pub fn apply_returns(&mut self, returns: &[f64], time_index: usize) -> PolarsResult<()> {
         let mut total = 0.0;
         let mut count = 0_i64;
@@ -101,6 +113,7 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Write executable sell amounts, capped by currently sellable holdings.
     pub fn sell_executed_into(
         &self,
         weights: &[f64],
@@ -133,6 +146,7 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Write executable buy amounts under the strict cumulative cash limit.
     pub fn buy_executed_into(
         &self,
         weights: &[f64],
@@ -171,10 +185,12 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Return non-negative sellable quantity for one asset index.
     pub fn sellable(&self, asset_index: usize) -> f64 {
         self.sellable_hold[asset_index].max(0.0)
     }
 
+    /// Apply signed sell amounts and return absolute sell turnover.
     pub fn apply_sells(
         &mut self,
         amounts: &[f64],
@@ -226,6 +242,9 @@ impl PortfolioState {
         Ok(traded_abs)
     }
 
+    /// Apply positive buy amounts and return buy turnover.
+    ///
+    /// `t1 = true` leaves purchased quantity non-sellable until the next date.
     pub fn apply_buys(
         &mut self,
         amounts: &[f64],
@@ -278,14 +297,17 @@ impl PortfolioState {
         Ok(traded_abs)
     }
 
+    /// Return current cash balance.
     pub fn cash(&self) -> f64 {
         self.cash
     }
 
+    /// Return cash plus cached holdings value.
     pub fn nav(&self) -> f64 {
         self.cash + self.holdings_total
     }
 
+    /// Return the cached count of holdings above the active-position threshold.
     pub fn holding_count(&self) -> i64 {
         self.holding_count
     }
